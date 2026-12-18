@@ -50,8 +50,15 @@ def _generate_answer(question: str, citations: list[CitationView], contexts: lis
         return None
 
 
+MIN_RELATIVE_SCORE = 0.5
+
+
 def answer_question(user: UserView, question: str) -> SecureAnswer:
     results = secure_retrieve(user, question)
+    if results:
+        # Drop matches far weaker than the best one; they only add noise to the answer and citations.
+        floor = results[0][1] * MIN_RELATIVE_SCORE
+        results = [(chunk, score) for chunk, score in results if score >= floor]
     document_ids = {chunk.document_id for chunk, _ in results}
     titles: dict[str, str] = {}
     if document_ids:

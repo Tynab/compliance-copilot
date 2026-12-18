@@ -78,3 +78,17 @@ def test_generation_failure_falls_back_to_quotes(monkeypatch):
     monkeypatch.setattr(langchain_openai, "ChatOpenAI", Boom)
     citation = CitationView(document_id="d", title="T", classification="internal", excerpt="x", score=0.5)
     assert services._generate_answer("q?", [citation], ["context"]) is None
+
+
+def test_local_fallback_ranks_the_relevant_policy_first(client, login):
+    headers = login("lan.procurement@acme.example")
+    approvals = client.post(
+        "/api/knowledge/ask", json={"question": "Ai phê duyệt khoản mua trên 500 triệu?"}, headers=headers
+    ).json()
+    assert approvals["citations"][0]["title"] == "Procurement Approval Matrix 2026"
+
+    suppliers = client.post(
+        "/api/knowledge/ask", json={"question": "Nhà cung cấp mới cần những giấy tờ gì?"}, headers=headers
+    ).json()
+    # Weak matches below half of the best score are dropped.
+    assert [citation["title"] for citation in suppliers["citations"]] == ["Supplier Due Diligence Standard"]

@@ -27,7 +27,7 @@ POLICIES = [
         "classification": "internal",
         "allowed_departments": ["procurement", "finance", "operations"],
         "allowed_roles": ["requester", "procurement_manager", "finance_manager"],
-        "content": "Mua sắm dưới 20 000 000 VND cần Budget Owner. Từ 20 000 000 đến dưới 100 000 000 VND cần Procurement Manager và Budget Owner. Từ 100 000 000 VND trở lên cần Finance Manager; trên 500 000 000 VND cần CFO. Hợp đồng từ 12 tháng cần Legal review trước khi ký.",
+        "content": "Ma trận phê duyệt mua sắm (mua hàng, phần mềm, dịch vụ): dưới 20 000 000 VND do Budget Owner phê duyệt. Từ 20 000 000 đến dưới 100 000 000 VND cần Procurement Manager và Budget Owner. Từ 100 000 000 VND trở lên cần thêm Finance Manager; trên 500 000 000 VND cần thêm CFO. Hợp đồng từ 12 tháng cần Legal review trước khi ký.",
     },
     {
         "id": "supplier-onboarding",

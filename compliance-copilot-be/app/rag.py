@@ -1,6 +1,7 @@
 """Secure RAG: tenant and ACL constraints are applied at vector retrieval time."""
 
 import hashlib
+import itertools
 import math
 import re
 import uuid
@@ -18,11 +19,25 @@ EMBEDDING_DIMENSION = EMBEDDING_DIMENSIONS
 TOKEN_PATTERN = re.compile(r"[\wÀ-ỹ]+")
 
 
+# Vietnamese function words that would otherwise dominate the bag-of-words fallback.
+_STOPWORDS = frozenset(
+    "cần và có của các những trước khi được phải cho là mỗi từ đến dưới trên gì ai nào thì này một với "
+    "không trong để hay hoặc bao nhiêu như thế the a an of to and or for in on is are".split()
+)
+
+
 def _hash_embedding(text: str) -> list[float]:
-    """Deterministic bag-of-words vector for local development without an API key."""
+    """Deterministic bag of words and word pairs for local development without an API key.
+
+    Vietnamese words are mostly two syllables ("phê duyệt", "phần mềm"), so adjacent pairs
+    carry most of the meaning; single function words are dropped so they don't swamp the score.
+    """
+    tokens = TOKEN_PATTERN.findall(text.lower())
+    features = [token for token in tokens if token not in _STOPWORDS]
+    features += [f"{a} {b}" for a, b in itertools.pairwise(tokens) if a not in _STOPWORDS or b not in _STOPWORDS]
     vector = [0.0] * EMBEDDING_DIMENSION
-    for token in TOKEN_PATTERN.findall(text.lower()):
-        bucket = int(hashlib.sha256(token.encode()).hexdigest(), 16) % EMBEDDING_DIMENSION
+    for feature in features:
+        bucket = int(hashlib.sha256(feature.encode()).hexdigest(), 16) % EMBEDDING_DIMENSION
         vector[bucket] += 1.0
     norm = math.sqrt(sum(value * value for value in vector)) or 1.0
     return [value / norm for value in vector]
