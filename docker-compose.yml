@@ -1,0 +1,63 @@
+# Local stack: PostgreSQL + API + web UI.
+#   docker compose up --build
+# Web UI: http://localhost:3000  (demo: lan.procurement@acme.example / demo-password)
+# API:    http://localhost:8080/docs
+#
+# Runs in development mode: demo tenants, in-memory vector store, files on a local volume.
+# Without OPENAI_API_KEY the API uses a deterministic offline embedding, good enough to try the flows.
+name: compliance-copilot
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app_local_only
+      POSTGRES_DB: compliance
+    ports:
+      - "127.0.0.1:5434:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d compliance"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  backend:
+    build: ./compliance-copilot-be
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      ENVIRONMENT: development
+      DATABASE_URL: postgresql+psycopg://app:app_local_only@db:5432/compliance
+      JWT_SECRET: ${JWT_SECRET:-local-compose-only-secret-change-me-0123456789}
+      CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
+      SEED_DEMO_DATA: "true"
+      ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-true}
+      STORAGE_BACKEND: local
+      VECTOR_STORE: memory
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANSWER_MODEL: ${ANSWER_MODEL:-}
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - uploads:/app/data
+
+  frontend:
+    build:
+      context: ./compliance-copilot-fe
+      args:
+        # Baked into the browser bundle: the browser calls the API on the host port.
+        NEXT_PUBLIC_API_BASE_URL: http://localhost:8080/api
+        NEXT_PUBLIC_SHOW_DEMO_LOGIN: "true"
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3000:3000"
+
+volumes:
+  db-data:
+  uploads:

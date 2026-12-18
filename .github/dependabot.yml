@@ -1,0 +1,52 @@
+# One grouped PR per ecosystem each week. Major versions are left out because they
+# usually need code changes (they broke CI in sibling repos: ESLint 10, TypeScript 7,
+# Tailwind 4). Upgrade those by hand.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /compliance-copilot-be
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Asia/Ho_Chi_Minh
+    open-pull-requests-limit: 3
+    groups:
+      python:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: npm
+    directory: /compliance-copilot-fe
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Asia/Ho_Chi_Minh
+    open-pull-requests-limit: 3
+    groups:
+      npm:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      # Keep @types/node on the Node line used by the Docker image (22).
+      - dependency-name: "@types/node"
+        versions: [">=23"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directories: [/compliance-copilot-be, /compliance-copilot-fe]
+    schedule:
+      interval: monthly
+    ignore:
+      # Base image upgrades (Python 3.13, Node 24) are deliberate changes.
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
