@@ -1,0 +1,96 @@
+/* Components added on top of enterprise.css. Same palette and type scale. */
+
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; word-break: break-all; }
+
+/* Top bar search is a real form now. */
+.top-search { flex: 1; max-width: 480px; padding: 8px 11px; border: 1px solid #e1e7e3; border-radius: 8px; background: #fafbfa; }
+.top-search:first-letter { font-size: inherit; }
+.top-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: #2e4039; font: 12px Inter, sans-serif; }
+.top-search:focus-within { border-color: #9cc5b8; background: #fff; }
+
+/* Notices and badges */
+.notice { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 14px; padding: 10px 12px; border: 1px solid; border-radius: 9px; font-size: 11px; line-height: 1.5; }
+.notice svg { flex: 0 0 auto; margin-top: 1px; }
+.notice.error { color: #9f1239; border-color: #fecdd3; background: #fff1f2; }
+.notice.success { color: #1f6b56; border-color: #cfe2d9; background: #f3faf6; }
+.notice.info { color: #47718c; border-color: #d3e3ee; background: #f2f8fb; }
+.auth .notice { margin: 0; }
+
+.badge { display: inline-flex; align-items: center; padding: 3px 8px; border-radius: 999px; font-size: 9px; font-weight: 700; white-space: nowrap; }
+.badge.positive { color: #1f6b56; background: #e2f1eb; }
+.badge.pending { color: #9a5b33; background: #f7eadf; }
+.badge.negative { color: #9f1239; background: #ffe4e6; }
+.badge.neutral { color: #5e716a; background: #eef2ef; }
+
+/* Document library */
+.document-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: #2e4039; font: 11px Inter, sans-serif; }
+.document-search:focus-within { border-color: #9cc5b8; }
+.document-toolbar select { padding: 0 10px; border: 1px solid #dce5e0; border-radius: 8px; color: #4c6159; background: #fff; font: 10px Inter, sans-serif; }
+.table-scroll { overflow-x: auto; }
+.doc-table { width: 100%; border-collapse: collapse; font-size: 11px; }
+.doc-table th { padding: 11px 16px; color: #93a09a; background: #fafbfa; font-size: 8px; font-weight: 800; letter-spacing: .7px; text-align: left; text-transform: uppercase; white-space: nowrap; }
+.doc-table td { padding: 12px 16px; border-top: 1px solid #edf1ee; color: #51645d; vertical-align: middle; }
+.doc-title { display: flex; align-items: flex-start; gap: 10px; min-width: 220px; }
+.doc-title > svg { flex: 0 0 auto; margin-top: 2px; color: #64998c; }
+.doc-title strong, .doc-title span, .doc-title em { display: block; }
+.doc-title strong { color: #263a33; font-size: 11px; }
+.doc-title span { margin-top: 3px; color: #8a9893; font-size: 9px; }
+.doc-title em { margin-top: 4px; color: #9f1239; font-size: 9px; font-style: normal; }
+.row-actions { text-align: right; white-space: nowrap; }
+.row-actions button { display: inline-grid; place-items: center; width: 30px; height: 30px; margin-left: 4px; border: 1px solid #dce5e0; border-radius: 7px; color: #4c6159; background: #fff; cursor: pointer; }
+.row-actions button:hover { border-color: #9cc5b8; color: #1d6b59; }
+.row-actions button.danger:hover { border-color: #fecdd3; color: #be123c; }
+
+/* Dashboard recent list */
+.recent-list { margin: 0; padding: 0; list-style: none; }
+.recent-list li { display: flex; align-items: center; gap: 11px; padding: 12px 4px; border-top: 1px solid #edf1ee; }
+.recent-list li > svg { flex: 0 0 auto; color: #64998c; }
+.recent-list li div { min-width: 0; flex: 1; }
+.recent-list strong, .recent-list span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent-list strong { color: #263a33; font-size: 11px; }
+.recent-list li div span { margin-top: 3px; color: #8a9893; font-size: 9px; }
+
+/* Forms */
+.field-hint { margin: -6px 0 0; color: #84918c; font-size: 10px; line-height: 1.55; }
+.field-hint code { padding: 1px 4px; border-radius: 4px; background: #eef2ef; }
+.upload-form .primary-button { align-self: flex-start; }
+.upload-tracker { padding: 13px; border: 1px solid #dfe7e2; border-radius: 9px; background: #fafcfb; }
+.upload-tracker > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.upload-tracker strong { color: #263a33; font-size: 11px; }
+.upload-tracker p { margin: 6px 0 8px; color: #74847d; font-size: 10px; }
+
+/* Assistant */
+.answer-mode { display: block; margin-top: 2px; color: #8a9893; font-size: 9px; }
+.chat-message.error > div:nth-child(2) > p { color: #9f1239; }
+
+/* Spend check */
+.approval-result h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font: 500 19px Georgia, serif; }
+.approval-result h3 svg { color: #3f8b79; }
+.approval-result .field-hint { margin: 0 0 6px; }
+.approval-steps { margin: 0; padding: 0; list-style: none; counter-reset: step; }
+.approval-steps li { position: relative; padding: 11px 0 11px 34px; border-top: 1px solid #edf1ee; counter-increment: step; }
+.approval-steps li::before { content: counter(step); position: absolute; left: 0; top: 11px; display: grid; place-items: center; width: 23px; height: 23px; border-radius: 7px; color: #347968; background: #e4f2ec; font: 500 12px Georgia, serif; }
+.approval-steps strong, .approval-steps span { display: block; }
+.approval-steps strong { color: #263a33; font-size: 11px; }
+.approval-steps span { margin-top: 3px; color: #84918c; font-size: 10px; line-height: 1.5; }
+
+/* Admin */
+.audit-panel { padding: 21px; }
+.audit-panel .doc-table td:first-child { white-space: nowrap; }
+
+.upload-aside ol { list-style: decimal; }
+
+@media (max-width: 640px) {
+  /* Keep title, status and actions; classification and date are secondary on a phone. */
+  .doc-table.documents th:nth-child(2), .doc-table.documents td:nth-child(2),
+  .doc-table.documents th:nth-child(4), .doc-table.documents td:nth-child(4) { display: none; }
+  .doc-table td, .doc-table th { padding-left: 12px; padding-right: 12px; }
+  .doc-title { min-width: 0; }
+}
+
+@media (max-width: 850px) {
+  .document-toolbar { flex-wrap: wrap; }
+  .document-search { flex-basis: 100%; }
+  .document-toolbar select { height: 36px; flex: 1; }
+}
