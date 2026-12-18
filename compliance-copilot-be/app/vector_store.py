@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass
 from functools import lru_cache
 
 from .config import (
-    ENVIRONMENT,
+    IS_PRODUCTION,
     PINECONE_API_KEY,
     PINECONE_INDEX_HOST,
     PINECONE_INDEX_NAME,
@@ -67,21 +68,27 @@ class MemoryVectorStore:
 
     def __init__(self):
         self.records: dict[str, dict[str, tuple[list[float], dict]]] = {}
+        # Background indexing writes while requests read; guard the dicts.
+        self._lock = threading.Lock()
 
     def upsert(self, namespace: str, vectors: list[dict]) -> None:
-        target = self.records.setdefault(namespace, {})
-        for vector in vectors:
-            target[vector["id"]] = (vector["values"], vector["metadata"])
+        with self._lock:
+            target = self.records.setdefault(namespace, {})
+            for vector in vectors:
+                target[vector["id"]] = (vector["values"], vector["metadata"])
 
     def delete_document(self, namespace: str, document_id: str) -> None:
-        target = self.records.get(namespace, {})
-        for key, (_, metadata) in list(target.items()):
-            if metadata.get("document_id") == document_id:
-                del target[key]
+        with self._lock:
+            target = self.records.get(namespace, {})
+            for key, (_, metadata) in list(target.items()):
+                if metadata.get("document_id") == document_id:
+                    del target[key]
 
     def query(self, namespace: str, vector: list[float], user: UserView, top_k: int) -> list[VectorMatch]:
+        with self._lock:
+            records = list(self.records.get(namespace, {}).items())
         matches: list[VectorMatch] = []
-        for identifier, (values, metadata) in self.records.get(namespace, {}).items():
+        for identifier, (values, metadata) in records:
             department_ok = (
                 "all" in metadata["allowed_departments"] or user.department in metadata["allowed_departments"]
             )
@@ -125,6 +132,6 @@ class PineconeVectorStore:
 def get_vector_store() -> MemoryVectorStore | PineconeVectorStore:
     if VECTOR_STORE == "pinecone":
         return PineconeVectorStore()
-    if VECTOR_STORE == "memory" and ENVIRONMENT != "production":
+    if VECTOR_STORE == "memory" and not IS_PRODUCTION:
         return MemoryVectorStore()
     raise RuntimeError("Production requires VECTOR_STORE=pinecone; memory is limited to local development.")

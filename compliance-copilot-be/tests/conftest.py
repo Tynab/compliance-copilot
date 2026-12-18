@@ -21,7 +21,7 @@ os.environ["LOGIN_RATE_LIMIT"] = "10"
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app.auth import login_limiter  # noqa: E402
+from app.auth import reset_rate_limits  # noqa: E402
 from app.main import app  # noqa: E402
 
 DEMO_PASSWORD = "demo-password"
@@ -29,9 +29,9 @@ DEMO_PASSWORD = "demo-password"
 
 @pytest.fixture(autouse=True)
 def _reset_rate_limiter():
-    login_limiter.reset()
+    reset_rate_limits()
     yield
-    login_limiter.reset()
+    reset_rate_limits()
 
 
 @pytest.fixture

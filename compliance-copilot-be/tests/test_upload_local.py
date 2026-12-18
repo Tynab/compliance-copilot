@@ -76,9 +76,11 @@ def test_upload_and_retrieve_document_locally(client, login, local_storage):
     assert not any(item["document_id"] == document_id for item in answer.json()["citations"])
 
 
-def test_legacy_form_token_upload(client, login, local_storage):
+def test_upload_needs_the_authorization_header(client, login, local_storage):
+    # The token is checked before the body is read, so a token inside the form no longer counts.
     token = login("lan.procurement@acme.example")["Authorization"].removeprefix("Bearer ")
-    assert _upload(client, {}, token=token).status_code == 202
+    assert _upload(client, {}, token=token).status_code == 401
+    assert _upload(client, {"Authorization": "Bearer not-a-jwt"}).status_code == 401
 
 
 @pytest.mark.parametrize(

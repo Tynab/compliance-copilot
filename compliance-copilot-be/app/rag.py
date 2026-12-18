@@ -4,10 +4,8 @@ import hashlib
 import itertools
 import math
 import re
-import uuid
-from datetime import UTC, datetime
 
-from sqlalchemy import delete, select
+from sqlalchemy import select
 
 from .config import CHUNK_OVERLAP, CHUNK_SIZE, EMBEDDING_DIMENSIONS, IS_PRODUCTION, OPENAI_API_KEY, RAG_TOP_K
 from .database import DocumentChunk, KnowledgeDocument, SessionLocal
@@ -144,70 +142,6 @@ def index_chunks(chunks: list[DocumentChunk]) -> None:
     store = get_vector_store()
     for namespace, items in by_namespace.items():
         store.upsert(namespace, items)
-
-
-def ingest_text(
-    user: UserView,
-    title: str,
-    content: str,
-    classification: str,
-    departments: list[str],
-    roles: list[str],
-    source_type: str = "text",
-) -> str:
-    document_id = f"doc-{uuid.uuid4().hex[:16]}"
-    parts = chunk_text(content)
-    if not parts:
-        raise ValueError("Nội dung tài liệu trống.")
-    chunks: list[DocumentChunk] = []
-    with SessionLocal() as session:
-        session.add(
-            KnowledgeDocument(
-                id=document_id,
-                organization_id=user.organization_id,
-                title=title,
-                source_type=source_type,
-                classification=classification,
-                allowed_departments=departments,
-                allowed_roles=roles,
-                created_by=user.id,
-                created_at=datetime.now(UTC),
-                status="processing",
-                status_message="Đang lập chỉ mục.",
-            )
-        )
-        for position, part in enumerate(parts):
-            chunk = DocumentChunk(
-                id=f"chk-{uuid.uuid4().hex[:16]}",
-                document_id=document_id,
-                organization_id=user.organization_id,
-                position=position,
-                page_number=None,
-                content=part,
-                allowed_departments=departments,
-                allowed_roles=roles,
-                classification=classification,
-            )
-            chunks.append(chunk)
-            session.add(chunk)
-        session.commit()
-    try:
-        index_chunks(chunks)
-    except Exception:
-        with SessionLocal() as session:
-            session.execute(delete(DocumentChunk).where(DocumentChunk.document_id == document_id))
-            document = session.get(KnowledgeDocument, document_id)
-            if document:
-                document.status = "failed"
-                document.status_message = "Không thể lập chỉ mục tài liệu."
-            session.commit()
-        raise
-    with SessionLocal() as session:
-        document = session.get(KnowledgeDocument, document_id)
-        document.status = "ready"
-        document.status_message = f"Đã lập chỉ mục {len(chunks)} đoạn."
-        session.commit()
-    return document_id
 
 
 def secure_retrieve(user: UserView, question: str, limit: int = RAG_TOP_K) -> list[tuple[DocumentChunk, float]]:

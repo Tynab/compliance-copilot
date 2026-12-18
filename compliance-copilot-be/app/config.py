@@ -23,8 +23,11 @@ def _list(name: str, default: str) -> list[str]:
     return [item.strip() for item in os.getenv(name, default).split(",") if item.strip()]
 
 
-ENVIRONMENT = os.getenv("ENVIRONMENT", "development").strip().lower()
-IS_PRODUCTION = ENVIRONMENT == "production"
+# Fail closed: an unset ENVIRONMENT means production, so a forgotten variable never falls back to
+# the public JWT secret, demo accounts or in-memory storage. Local runs set ENVIRONMENT=development.
+KNOWN_ENVIRONMENTS = ("development", "test", "production")
+ENVIRONMENT = os.getenv("ENVIRONMENT", "").strip().lower() or "production"
+IS_PRODUCTION = ENVIRONMENT not in {"development", "test"}
 DATA_DIR = Path(os.getenv("DATA_DIR", str(BACKEND_ROOT / "data")))
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip() or f"sqlite:///{DATA_DIR / 'local.db'}"
 JWT_SECRET = os.getenv("JWT_SECRET", "").strip() or DEFAULT_JWT_SECRET
@@ -34,9 +37,16 @@ CORS_ORIGINS = _list("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:300
 # Demo tenants with a shared, publicly documented password. Never in production.
 SEED_DEMO_DATA = _bool("SEED_DEMO_DATA", not IS_PRODUCTION)
 DEMO_PASSWORD = "demo-password"
-ALLOW_REGISTRATION = _bool("ALLOW_REGISTRATION", True)
+# Self sign-up creates a new organization. Off by default in production; turn it on deliberately.
+ALLOW_REGISTRATION = _bool("ALLOW_REGISTRATION", not IS_PRODUCTION)
 LOGIN_RATE_LIMIT = _int("LOGIN_RATE_LIMIT", 10)
 LOGIN_RATE_WINDOW_SECONDS = _int("LOGIN_RATE_WINDOW_SECONDS", 300)
+# Failed logins from one address across all emails (password spraying).
+LOGIN_IP_RATE_LIMIT = _int("LOGIN_IP_RATE_LIMIT", 50)
+REGISTER_RATE_LIMIT = _int("REGISTER_RATE_LIMIT", 5)
+REGISTER_RATE_WINDOW_SECONDS = _int("REGISTER_RATE_WINDOW_SECONDS", 3600)
+# Store the text of assistant questions in the audit log. Off keeps only the question length.
+AUDIT_LOG_QUESTIONS = _bool("AUDIT_LOG_QUESTIONS", True)
 
 S3_REGION = os.getenv("S3_REGION", "ap-southeast-1")
 S3_BUCKET = os.getenv("S3_BUCKET", "")
@@ -48,6 +58,16 @@ STORAGE_BACKEND = os.getenv("STORAGE_BACKEND", "s3" if IS_PRODUCTION else "local
 LOCAL_STORAGE_DIR = Path(os.getenv("LOCAL_STORAGE_DIR", str(DATA_DIR / "uploads")))
 S3_PRESIGNED_EXPIRY_SECONDS = _int("S3_PRESIGNED_EXPIRY_SECONDS", 600)
 MAX_UPLOAD_SIZE_MB = _int("MAX_UPLOAD_SIZE_MB", 25)
+# Every other request body (JSON) is small; anything bigger is refused before it is read.
+MAX_REQUEST_BODY_KB = _int("MAX_REQUEST_BODY_KB", 512)
+# Caps on what one document may expand into, so a small compressed file cannot exhaust memory.
+MAX_DOCUMENT_PAGES = _int("MAX_DOCUMENT_PAGES", 1000)
+MAX_DOCUMENT_CHARS = _int("MAX_DOCUMENT_CHARS", 2_000_000)
+MAX_DOCUMENT_CHUNKS = _int("MAX_DOCUMENT_CHUNKS", 3000)
+MAX_DOCX_UNCOMPRESSED_MB = _int("MAX_DOCX_UNCOMPRESSED_MB", 100)
+# A document still "processing" after this long is treated as abandoned (for example after a
+# restart): it can be reindexed, and startup marks it failed.
+STALE_PROCESSING_MINUTES = _int("STALE_PROCESSING_MINUTES", 30)
 
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "text-embedding-3-small")
@@ -72,6 +92,8 @@ REINDEX_ON_STARTUP = _bool("REINDEX_ON_STARTUP", VECTOR_STORE == "memory")
 def validate_settings() -> None:
     """Refuse to start with settings that are only safe on a developer machine."""
     problems: list[str] = []
+    if ENVIRONMENT not in KNOWN_ENVIRONMENTS:
+        problems.append(f"ENVIRONMENT phải là một trong {', '.join(KNOWN_ENVIRONMENTS)} (đang là {ENVIRONMENT!r}).")
     if IS_PRODUCTION:
         if JWT_SECRET == DEFAULT_JWT_SECRET or len(JWT_SECRET) < 32:
             problems.append("JWT_SECRET phải là chuỗi ngẫu nhiên dài ít nhất 32 ký tự ở production.")
@@ -85,6 +107,8 @@ def validate_settings() -> None:
         problems.append("CHUNK_OVERLAP phải nhỏ hơn CHUNK_SIZE.")
     if MAX_UPLOAD_SIZE_MB <= 0:
         problems.append("MAX_UPLOAD_SIZE_MB phải lớn hơn 0.")
+    if min(MAX_REQUEST_BODY_KB, MAX_DOCUMENT_PAGES, MAX_DOCUMENT_CHARS, MAX_DOCUMENT_CHUNKS) <= 0:
+        problems.append("Các giới hạn MAX_REQUEST_BODY_KB và MAX_DOCUMENT_* phải lớn hơn 0.")
     if problems:
         raise RuntimeError(" ".join(problems))
 
