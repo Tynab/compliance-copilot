@@ -3,3 +3,7 @@ node_modules
 out
 .env*
 *.tsbuildinfo
+coverage
+Dockerfile
+.dockerignore
+*.test.ts

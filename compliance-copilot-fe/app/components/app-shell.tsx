@@ -1,40 +1,109 @@
 "use client";
 
-import { Bot, FileText, FolderOpen, LayoutDashboard, LogOut, Menu, ShieldCheck, UploadCloud, UsersRound, X } from "lucide-react";
+import { Bot, Calculator, FileText, FolderOpen, LayoutDashboard, LogOut, Menu, Search, ShieldCheck, UploadCloud, UsersRound, X } from "lucide-react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
-
-type User = { name: string; organization_id: string; department: string; roles: string[] };
+import { usePathname, useRouter } from "next/navigation";
+import { createContext, FormEvent, useContext, useEffect, useState } from "react";
+import { clearSession, getToken, getUser, isAdmin, type User } from "../../lib/session";
 
 const navigation = [
-  ["/dashboard", "Tổng quan", LayoutDashboard],
-  ["/documents", "Kho tài liệu", FolderOpen],
-  ["/upload", "Tải tài liệu", UploadCloud],
-  ["/assistant", "Trợ lý tri thức", Bot],
+  { href: "/dashboard", label: "Tổng quan", icon: LayoutDashboard },
+  { href: "/documents", label: "Kho tài liệu", icon: FolderOpen },
+  { href: "/upload", label: "Tải tài liệu", icon: UploadCloud, adminOnly: true },
+  { href: "/assistant", label: "Trợ lý tri thức", icon: Bot, badge: "AI" },
+  { href: "/spend-check", label: "Kiểm tra phê duyệt", icon: Calculator },
 ] as const;
+
+const SessionContext = createContext<User | null>(null);
+
+/** The signed-in user. Only valid inside <AppShell>, which renders children once a session exists. */
+export function useSessionUser(): User {
+  const user = useContext(SessionContext);
+  if (!user) throw new Error("useSessionUser must be used inside AppShell");
+  return user;
+}
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const [user, setUser] = useState<User>();
+  const router = useRouter();
+  const [user, setUser] = useState<User | null>(null);
   const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
 
   useEffect(() => {
-    const raw = localStorage.getItem("procurement_user");
-    if (!raw || !localStorage.getItem("procurement_token")) location.assign("/login");
-    else setUser(JSON.parse(raw));
-  }, []);
+    const stored = getUser();
+    if (!stored || !getToken()) {
+      clearSession();
+      router.replace("/login");
+      return;
+    }
+    // Reading localStorage is only possible after mount.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setUser(stored);
+  }, [router]);
 
-  function logout() { localStorage.clear(); location.assign("/login"); }
+  function logout() {
+    clearSession();
+    router.replace("/login");
+  }
+
+  function submitSearch(event: FormEvent) {
+    event.preventDefault();
+    const query = search.trim();
+    router.push(query ? `/documents?q=${encodeURIComponent(query)}` : "/documents");
+    setOpen(false);
+  }
+
   if (!user) return <div className="enterprise-loader">Đang mở không gian tri thức…</div>;
+  const admin = isAdmin(user);
 
-  const sidebar = <aside className="enterprise-sidebar">
-    <div className="enterprise-brand"><div className="brand-glyph"><FileText size={20} /></div><div><strong>KnowledgeOS</strong><span>Enterprise</span></div><button className="close-nav" onClick={() => setOpen(false)}><X size={19} /></button></div>
-    <div className="workspace-switch"><ShieldCheck size={17} /><div><span>Không gian làm việc</span><strong>{user.organization_id}</strong></div></div>
-    <nav><span className="nav-caption">WORKSPACE</span>{navigation.map(([href, label, Icon]) => <Link href={href} onClick={() => setOpen(false)} className={pathname === href ? "enterprise-nav active" : "enterprise-nav"} key={href}><Icon size={18} />{label}{href === "/assistant" && <em>AI</em>}</Link>)}{user.roles.includes("workspace_admin") && <><span className="nav-caption admin-caption">QUẢN TRỊ</span><Link href="/admin" onClick={() => setOpen(false)} className={pathname === "/admin" ? "enterprise-nav active" : "enterprise-nav"}><UsersRound size={18} />Governance</Link></>}</nav>
-    <div className="security-note"><ShieldCheck size={18} /><div><strong>Secure retrieval</strong><span>Chỉ tìm trong tri thức bạn được phép xem.</span></div></div>
-    <div className="sidebar-profile"><div className="profile-avatar">{user.name.charAt(0)}</div><div><strong>{user.name}</strong><span>{user.department} · {user.roles.includes("workspace_admin") ? "Admin" : "Member"}</span></div><button onClick={logout}><LogOut size={17} /></button></div>
-  </aside>;
+  const link = (href: string, label: string, Icon: typeof LayoutDashboard, badge?: string) => (
+    <Link href={href} onClick={() => setOpen(false)} className={pathname === href ? "enterprise-nav active" : "enterprise-nav"} aria-current={pathname === href ? "page" : undefined} key={href}>
+      <Icon size={18} />
+      {label}
+      {badge && <em>{badge}</em>}
+    </Link>
+  );
 
-  return <div className="enterprise-frame"><div className="desktop-nav">{sidebar}</div><div className={open ? "mobile-nav visible" : "mobile-nav"}><div className="nav-overlay" onClick={() => setOpen(false)} />{sidebar}</div><main className="enterprise-main"><header className="enterprise-topbar"><button className="nav-trigger" onClick={() => setOpen(true)}><Menu size={21} /></button><div className="top-search">⌕ <span>Tìm tài liệu, quy trình hoặc nội dung…</span><kbd>⌘ K</kbd></div><Link href="/upload" className="top-upload"><UploadCloud size={17} />Tải lên</Link></header><div className="enterprise-content">{children}</div></main></div>;
+  const sidebar = (
+    <aside className="enterprise-sidebar">
+      <div className="enterprise-brand">
+        <div className="brand-glyph"><FileText size={20} /></div>
+        <div><strong>KnowledgeOS</strong><span>Compliance Copilot</span></div>
+        <button className="close-nav" type="button" aria-label="Đóng menu" onClick={() => setOpen(false)}><X size={19} /></button>
+      </div>
+      <div className="workspace-switch"><ShieldCheck size={17} /><div><span>Không gian làm việc</span><strong title={user.organization_id}>{user.organization_id}</strong></div></div>
+      <nav aria-label="Điều hướng chính">
+        <span className="nav-caption">WORKSPACE</span>
+        {navigation.filter((item) => !("adminOnly" in item) || admin).map((item) => link(item.href, item.label, item.icon, "badge" in item ? item.badge : undefined))}
+        {admin && <><span className="nav-caption admin-caption">QUẢN TRỊ</span>{link("/admin", "Nhật ký & quản trị", UsersRound)}</>}
+      </nav>
+      <div className="security-note"><ShieldCheck size={18} /><div><strong>Secure retrieval</strong><span>Chỉ tìm trong tri thức bạn được phép xem.</span></div></div>
+      <div className="sidebar-profile">
+        <div className="profile-avatar">{user.name.charAt(0).toUpperCase()}</div>
+        <div><strong title={user.email}>{user.name}</strong><span>{user.department} · {admin ? "Admin" : "Thành viên"}</span></div>
+        <button type="button" onClick={logout} aria-label="Đăng xuất" title="Đăng xuất"><LogOut size={17} /></button>
+      </div>
+    </aside>
+  );
+
+  return (
+    <SessionContext.Provider value={user}>
+      <div className="enterprise-frame">
+        <div className="desktop-nav">{sidebar}</div>
+        <div className={open ? "mobile-nav visible" : "mobile-nav"}><div className="nav-overlay" onClick={() => setOpen(false)} />{sidebar}</div>
+        <main className="enterprise-main">
+          <header className="enterprise-topbar">
+            <button className="nav-trigger" type="button" aria-label="Mở menu" onClick={() => setOpen(true)}><Menu size={21} /></button>
+            <form className="top-search" role="search" onSubmit={submitSearch}>
+              <Search size={17} aria-hidden />
+              <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Tìm tài liệu theo tên…" aria-label="Tìm tài liệu" />
+            </form>
+            {admin && <Link href="/upload" className="top-upload"><UploadCloud size={17} />Tải lên</Link>}
+          </header>
+          <div className="enterprise-content">{children}</div>
+        </main>
+      </div>
+    </SessionContext.Provider>
+  );
 }

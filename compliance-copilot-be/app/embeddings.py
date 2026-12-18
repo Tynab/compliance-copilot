@@ -1,14 +1,21 @@
 from functools import lru_cache
 
-from .config import EMBEDDING_DIMENSIONS, EMBEDDING_MODEL, ENVIRONMENT, OPENAI_API_KEY
+from .config import EMBEDDING_DIMENSIONS, EMBEDDING_MODEL, OPENAI_API_KEY, OPENAI_TIMEOUT_SECONDS
 
 
 class OpenAIEmbeddingProvider:
     def __init__(self) -> None:
         if not OPENAI_API_KEY:
-            raise RuntimeError("OPENAI_API_KEY là bắt buộc để index tài liệu ở production.")
+            raise RuntimeError("OPENAI_API_KEY là bắt buộc để dùng OpenAI embeddings.")
         from langchain_openai import OpenAIEmbeddings
-        self.client = OpenAIEmbeddings(model=EMBEDDING_MODEL, dimensions=EMBEDDING_DIMENSIONS, api_key=OPENAI_API_KEY)
+
+        self.client = OpenAIEmbeddings(
+            model=EMBEDDING_MODEL,
+            dimensions=EMBEDDING_DIMENSIONS,
+            api_key=OPENAI_API_KEY,
+            timeout=OPENAI_TIMEOUT_SECONDS,
+            max_retries=2,
+        )
 
     def documents(self, texts: list[str]) -> list[list[float]]:
         return self.client.embed_documents(texts)
@@ -19,6 +26,4 @@ class OpenAIEmbeddingProvider:
 
 @lru_cache
 def get_embeddings() -> OpenAIEmbeddingProvider:
-    if ENVIRONMENT == "production" and not OPENAI_API_KEY:
-        raise RuntimeError("Production không cho phép embedding fallback.")
     return OpenAIEmbeddingProvider()

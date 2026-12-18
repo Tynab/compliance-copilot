@@ -17,9 +17,24 @@ def extract_text(data: bytes, filename: str) -> list[ExtractedPage]:
         raise ValueError("Chỉ hỗ trợ PDF có text, DOCX và TXT. Tài liệu scan cần OCR worker riêng.")
     if extension == ".pdf":
         from pypdf import PdfReader
-        return [ExtractedPage((page.extract_text() or "").strip(), index) for index, page in enumerate(PdfReader(BytesIO(data)).pages, start=1)]
+
+        reader = PdfReader(BytesIO(data))
+        if reader.is_encrypted:
+            raise ValueError("PDF đang có mật khẩu. Hãy bỏ mật khẩu rồi tải lại.")
+        return [
+            ExtractedPage((page.extract_text() or "").replace("\x00", "").strip(), index)
+            for index, page in enumerate(reader.pages, start=1)
+        ]
     if extension == ".docx":
         from docx import Document
+
         document = Document(BytesIO(data))
-        return [ExtractedPage("\n".join(paragraph.text.strip() for paragraph in document.paragraphs if paragraph.text.strip()), None)]
-    return [ExtractedPage(data.decode("utf-8-sig", errors="replace").strip(), None)]
+        paragraphs = [paragraph.text.strip() for paragraph in document.paragraphs if paragraph.text.strip()]
+        # Policies often keep thresholds in tables, so read table cells too.
+        for table in document.tables:
+            for row in table.rows:
+                cells = [cell.text.strip() for cell in row.cells if cell.text.strip()]
+                if cells:
+                    paragraphs.append(" | ".join(dict.fromkeys(cells)))
+        return [ExtractedPage("\n".join(paragraphs), None)]
+    return [ExtractedPage(data.decode("utf-8-sig", errors="replace").replace("\x00", "").strip(), None)]
