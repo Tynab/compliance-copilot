@@ -120,8 +120,13 @@ jobs:
           curl --fail --silent -X POST http://localhost:8080/api/knowledge/ask \
             -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
             -d '{"question":"Ai phê duyệt khoản mua trên 500 triệu?"}' | jq -e '.citations | length > 0'
-      - name: Web UI responds
-        run: curl --fail --silent http://localhost:3000/login | grep -q "Compliance Copilot"
+          # Uploads without a token are refused before the file is read.
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST \
+            -F file=@README.md http://localhost:8080/api/admin/documents)" = 401
+      - name: Web UI responds with its security headers
+        run: |
+          curl --fail --silent http://localhost:3000/login | grep -q "Compliance Copilot"
+          curl --fail --silent --head http://localhost:3000/login | grep -qi '^content-security-policy:' 
       - if: failure()
         run: docker compose logs
       - if: always()
