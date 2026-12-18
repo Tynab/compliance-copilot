@@ -54,13 +54,15 @@ def test_generated_answer_uses_only_permitted_context(client, login, monkeypatch
     response = client.post(
         "/api/knowledge/ask",
         headers=login("quang.engineering@acme.example"),
-        json={"question": "Nhà cung cấp mới cần sanctions screening không?"},
+        # Touches both the supplier standard (not visible to Quang) and the software policy (visible).
+        json={"question": "Nhà cung cấp phần mềm SaaS mới cần sanctions screening và IT Security review không?"},
     )
     body = response.json()
-    assert "Supplier Due Diligence Standard" not in seen.get("titles", [])
-    if body["citations"]:
-        assert body["answer_mode"] == "generated"
-        assert body["answer"] == "Cần Budget Owner và CFO [1]."
+    assert body["citations"], "the permitted software policy should be cited"
+    assert "Supplier Due Diligence Standard" not in seen["titles"]
+    assert not any("sanctions screening" in context for context in seen["contexts"])
+    assert body["answer_mode"] == "generated"
+    assert body["answer"] == "Cần Budget Owner và CFO [1]."
 
 
 def test_generation_failure_falls_back_to_quotes(monkeypatch):

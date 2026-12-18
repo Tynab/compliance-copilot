@@ -7,7 +7,7 @@ from .config import (
     AWS_ACCESS_KEY_ID,
     AWS_SECRET_ACCESS_KEY,
     AWS_SESSION_TOKEN,
-    ENVIRONMENT,
+    IS_PRODUCTION,
     LOCAL_STORAGE_DIR,
     S3_BUCKET,
     S3_PRESIGNED_EXPIRY_SECONDS,
@@ -83,6 +83,6 @@ class LocalStorage:
 def get_storage() -> S3Storage | LocalStorage:
     if STORAGE_BACKEND == "s3":
         return S3Storage()
-    if STORAGE_BACKEND == "local" and ENVIRONMENT != "production":
+    if STORAGE_BACKEND == "local" and not IS_PRODUCTION:
         return LocalStorage()
     raise RuntimeError("Production requires STORAGE_BACKEND=s3; local storage is development-only.")

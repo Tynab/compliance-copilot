@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from sqlalchemy import JSON, DateTime, Numeric, String, Text, create_engine, text
@@ -58,6 +58,13 @@ class KnowledgeDocument(Base):
     status: Mapped[str] = mapped_column(String(30), default="ready", index=True)
     status_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    # When the status last changed. Tells a live indexing job from one lost in a restart.
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    def set_status(self, status: str, message: str | None) -> None:
+        self.status = status
+        self.status_message = message
+        self.updated_at = datetime.now(UTC)
 
 
 class DocumentChunk(Base):

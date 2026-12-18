@@ -87,18 +87,23 @@ Danh sách đầy đủ nằm trong `compliance-copilot-be/.env.example` và `co
 
 | Biến | Mặc định | Ghi chú |
 | --- | --- | --- |
-| `ENVIRONMENT` | `development` | `production` bật các kiểm tra an toàn khi khởi động |
+| `ENVIRONMENT` | `production` nếu để trống | `development`, `test` hoặc `production`. Để trống hay ghi sai đều tính là production, nên máy dev phải đặt `development` |
 | `DATABASE_URL` | SQLite trong `data/` | Production bắt buộc PostgreSQL |
 | `JWT_SECRET` | giá trị dev | Production: chuỗi ngẫu nhiên ít nhất 32 ký tự |
 | `CORS_ORIGINS` | `http://localhost:3000` | Không dùng `*` ở production |
 | `SEED_DEMO_DATA` | bật ngoài production | API từ chối khởi động ở production nếu bật |
-| `ALLOW_REGISTRATION` | `true` | Ai cũng tạo được tổ chức mới từ `/register`; đặt `false` để đóng |
+| `ALLOW_REGISTRATION` | bật ngoài production, tắt ở production | Bật thì ai cũng tạo được tổ chức mới từ `/register` (giới hạn `REGISTER_RATE_LIMIT` lần mỗi giờ cho một IP) |
 | `STORAGE_BACKEND` | `local` (prod: `s3`) | S3 dùng IAM role của ECS, không cần khóa tĩnh |
 | `VECTOR_STORE` | `memory` (prod: `pinecone`) | Index Pinecone dạng cosine, số chiều bằng `EMBEDDING_DIMENSIONS` |
 | `OPENAI_API_KEY` | trống | Bắt buộc ở production |
 | `ANSWER_MODEL` | trống | Trống thì trả lời bằng trích dẫn nguyên văn |
+| `AUDIT_LOG_QUESTIONS` | `true` | `false` thì nhật ký chỉ ghi độ dài câu hỏi, không ghi nội dung |
+| `MAX_REQUEST_BODY_KB` | `512` | Giới hạn thân request JSON, kiểm tra trước khi đọc |
+| `MAX_DOCUMENT_PAGES`, `MAX_DOCUMENT_CHARS`, `MAX_DOCUMENT_CHUNKS` | `1000`, `2000000`, `3000` | Trần nội dung một tài liệu được phép bung ra khi trích xuất |
+| `STALE_PROCESSING_MINUTES` | `30` | Tài liệu đứng ở "đang xử lý" lâu hơn mức này được coi là bị gián đoạn và cho lập chỉ mục lại |
+| `FORWARDED_ALLOW_IPS` | `127.0.0.1` | IP của proxy đứng trước API, để uvicorn đọc đúng IP người dùng cho giới hạn đăng nhập |
 | `NEXT_PUBLIC_API_BASE_URL` | `http://localhost:8080/api` | Nhúng vào bundle lúc build |
-| `NEXT_PUBLIC_SHOW_DEMO_LOGIN` | `true` (image Docker: `false`) | Hiện gợi ý tài khoản demo ở trang đăng nhập |
+| `NEXT_PUBLIC_SHOW_DEMO_LOGIN` | `false` (Compose: `true`) | Chỉ hiện gợi ý tài khoản demo khi đặt đúng `true` |
 
 ## API
 
@@ -106,10 +111,10 @@ Danh sách đầy đủ nằm trong `compliance-copilot-be/.env.example` và `co
 | --- | --- | --- |
 | `GET` | `/api/health` | công khai (503 khi mất kết nối DB) |
 | `GET` | `/api/config` | công khai |
-| `POST` | `/api/auth/login`, `/api/auth/register` | công khai (đăng nhập có giới hạn số lần thử) |
+| `POST` | `/api/auth/login`, `/api/auth/register` | công khai (có giới hạn số lần thử) |
 | `GET` | `/api/auth/me` | đã đăng nhập |
 | `POST` | `/api/knowledge/ask` | đã đăng nhập |
-| `GET` | `/api/documents`, `/api/documents/{id}` | đã đăng nhập, lọc theo quyền |
+| `GET` | `/api/documents?limit=&offset=`, `/api/documents/{id}` | đã đăng nhập, lọc theo quyền (mặc định 200, tối đa 500 mỗi trang) |
 | `POST` | `/api/spend-check` | đã đăng nhập |
 | `POST` | `/api/admin/documents` | quản trị viên (multipart, tối đa `MAX_UPLOAD_SIZE_MB`) |
 | `POST` | `/api/admin/documents/{id}/reindex` | quản trị viên |
@@ -117,16 +122,17 @@ Danh sách đầy đủ nằm trong `compliance-copilot-be/.env.example` và `co
 | `POST` | `/api/admin/knowledge/ingest` | quản trị viên (nạp văn bản thuần) |
 | `GET` | `/api/admin/audits` | quản trị viên |
 
-Xác thực bằng header `Authorization: Bearer <token>`.
+Xác thực bằng header `Authorization: Bearer <token>`. Riêng `POST /api/admin/documents` chỉ nhận token trong header, vì token được kiểm tra trước khi đọc file.
 
 ## Ghi chú bảo mật
 
-- Ở production, API **từ chối khởi động** nếu JWT secret là giá trị mặc định hoặc quá ngắn, dữ liệu demo đang bật, dùng SQLite hoặc CORS là `*`. Trang `/docs` cũng bị tắt.
-- Mật khẩu băm bằng bcrypt. Đăng nhập sai bị giới hạn theo IP và email; giới hạn này nằm trong bộ nhớ từng tiến trình, nên khi chạy nhiều bản nên thêm giới hạn ở load balancer. Khi đứng sau proxy, đặt `FORWARDED_ALLOW_IPS` để uvicorn đọc đúng IP người dùng.
-- File tải lên được kiểm tra đuôi file và kích thước (đọc theo luồng), tên file được làm sạch, PDF mã hóa bị từ chối.
-- Nội dung tài liệu được đưa vào prompt như dữ liệu, kèm chỉ dẫn bỏ qua mọi mệnh lệnh nằm trong tài liệu.
-- Token đăng nhập lưu ở `localStorage` của trình duyệt cho đơn giản. Nếu triển khai rộng, nên chuyển sang cookie `HttpOnly`.
-- `migrations/002_row_level_security.sql` là lớp bảo vệ bổ sung ở PostgreSQL. Ứng dụng hiện chưa đặt `app.current_tenant` nên **chưa áp dụng** file này; phân quyền được thực thi trong mã ứng dụng và có test bao phủ.
+- Ở production, API **từ chối khởi động** nếu JWT secret là giá trị mặc định hoặc quá ngắn, dữ liệu demo đang bật, dùng SQLite hoặc CORS là `*`. Trang `/docs` cũng bị tắt. Quên đặt `ENVIRONMENT` cũng được tính là production, nên không bao giờ lỡ chạy với secret mặc định.
+- Mật khẩu băm bằng bcrypt và tối đa 72 byte (giới hạn của bcrypt). Đăng nhập bị giới hạn theo cặp IP và email, và theo IP trên mọi email (chống thử một mật khẩu cho nhiều tài khoản). Giới hạn nằm trong bộ nhớ từng tiến trình, nên khi chạy nhiều bản nên thêm giới hạn ở load balancer. Khi đứng sau proxy, đặt `FORWARDED_ALLOW_IPS` để uvicorn đọc đúng IP người dùng; nếu không, mọi người dùng chung một IP và có thể khóa lẫn nhau.
+- Request tải file bị từ chối **trước khi đọc thân** nếu thiếu token hợp lệ hoặc vượt kích thước; request không khai báo độ dài bị cắt khi vượt giới hạn. File được kiểm tra đuôi, tên được làm sạch, PDF mã hóa bị từ chối, DOCX giải nén quá lớn bị từ chối, và nội dung trích xuất có trần số trang, ký tự và số đoạn.
+- Xóa tài liệu đang lập chỉ mục không để lại vector: hàng trong DB bị xóa trước, và tiến trình lập chỉ mục kiểm tra lại sau khi ghi vector. Tài liệu kẹt vì máy chủ khởi động lại được đánh dấu lỗi để lập chỉ mục lại.
+- Nội dung tài liệu và câu hỏi được đưa vào prompt trong thẻ riêng, mọi biến thể của thẻ (viết hoa, có dấu cách) bị loại khỏi dữ liệu, kèm chỉ dẫn bỏ qua mệnh lệnh nằm trong tài liệu.
+- Token đăng nhập lưu ở `localStorage` của trình duyệt cho đơn giản; giao diện có Content-Security-Policy để hạn chế rủi ro XSS. Nếu triển khai rộng, nên chuyển sang cookie `HttpOnly`.
+- Phân quyền giữa các tổ chức được thực thi trong mã ứng dụng (namespace Pinecone, bộ lọc ACL, kiểm tra lại trong DB) và có test bao phủ.
 
 ## Cấu trúc thư mục
 

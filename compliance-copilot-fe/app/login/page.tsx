@@ -7,7 +7,8 @@ import { api, describeError } from "../../lib/api";
 import { saveSession, type User } from "../../lib/session";
 import { Notice } from "../components/notice";
 
-const SHOW_DEMO = process.env.NEXT_PUBLIC_SHOW_DEMO_LOGIN !== "false";
+// Opt-in: only a build that sets this to exactly "true" shows the public demo account.
+const SHOW_DEMO = process.env.NEXT_PUBLIC_SHOW_DEMO_LOGIN === "true";
 const DEMO_EMAIL = "lan.procurement@acme.example";
 const DEMO_PASSWORD = "demo-password";
 

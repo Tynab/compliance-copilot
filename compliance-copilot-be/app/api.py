@@ -4,17 +4,26 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
-from fastapi import APIRouter, BackgroundTasks, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi import APIRouter, BackgroundTasks, File, Form, Header, HTTPException, Query, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from .auth import login_with_password, register_account, require_admin, user_from_request
 from .config import ALLOW_REGISTRATION, MAX_UPLOAD_SIZE_MB, S3_BUCKET, STORAGE_BACKEND
-from .database import KnowledgeDocument, PolicyDocument, SessionLocal, database_is_reachable
+from .database import DocumentChunk, KnowledgeDocument, PolicyDocument, SessionLocal, database_is_reachable
 from .extractor import SUPPORTED_EXTENSIONS
-from .ingestion import process_document, remove_document_index
-from .rag import ingest_text, is_permitted
+from .ingestion import (
+    IN_PROGRESS,
+    create_text_document,
+    document_status,
+    expire_stale_documents,
+    is_stale,
+    process_document,
+    remove_vectors,
+)
+from .rag import is_permitted
 from .schemas import (
     AskRequest,
     AuditView,
@@ -60,8 +69,10 @@ def password_login(payload: LoginRequest, request: Request):
 
 
 @router.post("/auth/register", status_code=201)
-def register(payload: RegisterRequest):
-    token, user = register_account(payload)
+def register(payload: RegisterRequest, request: Request, background_tasks: BackgroundTasks):
+    token, user, document_ids = register_account(payload, _client_key(request))
+    for document_id in document_ids:
+        background_tasks.add_task(process_document, document_id)
     return {"token": token, "user": user}
 
 
@@ -80,7 +91,7 @@ def ingest_knowledge(payload: IngestRequest, authorization: str = Header(default
     user = user_from_request(authorization, payload.token)
     require_admin(user, "Chỉ workspace admin được nạp tri thức")
     try:
-        document_id = ingest_text(
+        document_id = create_text_document(
             user,
             payload.title,
             payload.content,
@@ -90,9 +101,13 @@ def ingest_knowledge(payload: IngestRequest, authorization: str = Header(default
         )
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
-    except Exception as error:
-        logger.exception("Text ingestion failed")
-        raise HTTPException(502, "Không thể lập chỉ mục tài liệu lúc này.") from error
+    # Short text is indexed right away so the caller knows the outcome. A failure leaves the
+    # document "failed" in the list, where it can be reindexed.
+    process_document(document_id)
+    status, _ = document_status(document_id)
+    if status != "ready":
+        record_audit(user, "knowledge_ingest", payload.title, "failed")
+        raise HTTPException(502, "Không thể lập chỉ mục tài liệu lúc này. Có thể lập chỉ mục lại trong danh sách.")
     record_audit(user, "knowledge_ingest", payload.title, "indexed")
     return {"document_id": document_id, "status": "ready"}
 
@@ -113,18 +128,38 @@ def _document_view(document: KnowledgeDocument, admin: bool) -> DocumentView:
 
 
 @router.get("/documents", response_model=list[DocumentView])
-def list_documents(authorization: str = Header(default="")):
+def list_documents(
+    authorization: str = Header(default=""),
+    limit: int = Query(default=200, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+):
+    """Newest first. Pages are counted over the documents this user may see."""
     user = user_from_request(authorization)
     admin = "workspace_admin" in user.roles
+    if admin:
+        # Admins watch indexing here, so a job lost in a restart shows up as failed.
+        expire_stale_documents(user.organization_id)
+    query = (
+        select(KnowledgeDocument)
+        .where(KnowledgeDocument.organization_id == user.organization_id)
+        .order_by(KnowledgeDocument.created_at.desc(), KnowledgeDocument.id)
+    )
+    if not admin:
+        query = query.where(KnowledgeDocument.status == "ready")
+    visible: list[DocumentView] = []
+    skipped = 0
     with SessionLocal() as session:
-        documents = session.scalars(
-            select(KnowledgeDocument)
-            .where(KnowledgeDocument.organization_id == user.organization_id)
-            .order_by(KnowledgeDocument.created_at.desc(), KnowledgeDocument.id)
-        ).all()
-    return [
-        _document_view(doc, admin) for doc in documents if is_permitted(user, doc) and (admin or doc.status == "ready")
-    ]
+        # ACLs are JSON lists, so they are checked here; stream rows instead of loading them all.
+        for document in session.scalars(query.execution_options(yield_per=200)):
+            if not is_permitted(user, document):
+                continue
+            if skipped < offset:
+                skipped += 1
+                continue
+            visible.append(_document_view(document, admin))
+            if len(visible) >= limit:
+                break
+    return visible
 
 
 @router.get("/documents/{document_id}", response_model=DocumentView)
@@ -139,9 +174,9 @@ def get_document(document_id: str, authorization: str = Header(default="")):
     return _document_view(document, admin)
 
 
-async def _read_limited(file: UploadFile, limit: int) -> bytes:
+def _read_limited(file: UploadFile, limit: int) -> bytes:
     data = bytearray()
-    while chunk := await file.read(UPLOAD_READ_CHUNK):
+    while chunk := file.file.read(UPLOAD_READ_CHUNK):
         data.extend(chunk)
         if len(data) > limit:
             raise HTTPException(413, f"Tệp vượt quá {MAX_UPLOAD_SIZE_MB} MB.")
@@ -155,18 +190,20 @@ def _form_list(value: str, field: str) -> list[str]:
         raise HTTPException(422, str(error)) from error
 
 
+# A plain def: FastAPI runs it in a worker thread, so the blocking database and S3 calls
+# below do not stall other requests. The size and sign-in checks before the body is read
+# live in RequestGuardMiddleware.
 @router.post("/admin/documents", status_code=202)
-async def upload_document(
+def upload_document(
     background_tasks: BackgroundTasks,
     authorization: str = Header(default=""),
-    token: str | None = Form(default=None),
     title: str = Form(...),
     classification: str = Form("internal"),
     allowed_departments: str = Form("operations"),
     allowed_roles: str = Form("requester"),
     file: UploadFile = File(...),
 ):
-    user = user_from_request(authorization, token)
+    user = user_from_request(authorization)
     require_admin(user, "Chỉ workspace admin được tải tài liệu")
     title = title.strip()
     if not 3 <= len(title) <= 255:
@@ -181,7 +218,7 @@ async def upload_document(
         raise HTTPException(415, "Chỉ hỗ trợ PDF có text, DOCX và TXT.")
     if STORAGE_BACKEND == "s3" and not S3_BUCKET:
         raise HTTPException(503, "S3_BUCKET chưa được cấu hình cho môi trường này.")
-    content = await _read_limited(file, MAX_UPLOAD_SIZE_MB * 1024 * 1024)
+    content = _read_limited(file, MAX_UPLOAD_SIZE_MB * 1024 * 1024)
     if not content:
         raise HTTPException(422, "Tệp trống.")
     filename = filename[:200] or f"document{extension}"
@@ -208,10 +245,9 @@ async def upload_document(
         file_size=len(content),
         checksum=hashlib.sha256(content).hexdigest(),
         storage_key=storage_key,
-        status="uploaded",
-        status_message="Tệp đã được lưu, đang chờ lập chỉ mục bảo mật.",
         created_at=datetime.now(UTC),
     )
+    document.set_status("uploaded", "Tệp đã được lưu, đang chờ lập chỉ mục bảo mật.")
     try:
         with SessionLocal() as session:
             session.add(document)
@@ -232,12 +268,9 @@ def reindex_document(document_id: str, background_tasks: BackgroundTasks, author
         document = session.get(KnowledgeDocument, document_id)
         if not document or document.organization_id != user.organization_id:
             raise HTTPException(404, "Không tìm thấy tài liệu")
-        if not document.storage_key:
-            raise HTTPException(409, "Tài liệu này không có tệp gốc để lập chỉ mục lại.")
-        if document.status in {"uploaded", "processing"}:
+        if document.status in IN_PROGRESS and not is_stale(document):
             raise HTTPException(409, "Tài liệu đang được xử lý.")
-        document.status = "uploaded"
-        document.status_message = "Đang chờ lập chỉ mục lại."
+        document.set_status("uploaded", "Đang chờ lập chỉ mục lại.")
         session.commit()
     background_tasks.add_task(process_document, document_id)
     return {"document_id": document_id, "status": "uploaded"}
@@ -252,12 +285,10 @@ def delete_document(document_id: str, authorization: str = Header(default="")):
         if not document or document.organization_id != user.organization_id:
             raise HTTPException(404, "Không tìm thấy tài liệu")
         storage_key, title = document.storage_key, document.title
-    # Vectors first: once they are gone the document can no longer be cited.
-    remove_document_index(document_id, user.organization_id)
-    with SessionLocal() as session:
-        document = session.get(KnowledgeDocument, document_id)
-        if document:
-            session.delete(document)
+        # Rows first: retrieval rechecks the database, so the document stops being cited at once,
+        # and an indexing job still running sees it gone and removes the vectors it adds.
+        session.execute(delete(DocumentChunk).where(DocumentChunk.document_id == document_id))
+        session.delete(document)
         # Seeded policies are copied from policy_documents at startup; drop the source too,
         # or the deleted policy would come back on the next restart.
         if document_id.startswith("knowledge-"):
@@ -265,6 +296,10 @@ def delete_document(document_id: str, authorization: str = Header(default="")):
             if policy and policy.organization_id == user.organization_id:
                 session.delete(policy)
         session.commit()
+    try:
+        remove_vectors(document_id, user.organization_id)
+    except Exception:
+        logger.exception("Could not remove vectors for deleted document %s", document_id)
     if storage_key:
         try:
             get_storage().delete(storage_key)
@@ -293,6 +328,7 @@ async def audits_legacy(request: Request, authorization: str = Header(default=""
         body = TokenBody.model_validate(await request.json())
     except (ValueError, ValidationError):
         body = TokenBody()
-    user = user_from_request(authorization, body.token)
+    # Database calls run in a worker thread so this async handler does not block the event loop.
+    user = await run_in_threadpool(user_from_request, authorization, body.token)
     require_admin(user, "Chỉ workspace admin được xem audit")
-    return recent_audits(user)
+    return await run_in_threadpool(recent_audits, user)

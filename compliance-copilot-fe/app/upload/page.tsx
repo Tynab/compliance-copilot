@@ -37,14 +37,24 @@ function Upload() {
   const trackedDone = tracked ? tracked.status === "ready" || tracked.status === "failed" : true;
   useEffect(() => {
     if (!trackedId || trackedDone) return;
-    const timer = window.setInterval(async () => {
+    // One request at a time; an answer that arrives after the effect ends is dropped.
+    let stopped = false;
+    let timer = 0;
+    const tick = async () => {
       try {
-        setTracked(await api<DocumentItem>(`/documents/${encodeURIComponent(trackedId)}`));
+        const item = await api<DocumentItem>(`/documents/${encodeURIComponent(trackedId)}`);
+        if (stopped) return;
+        setTracked(item);
+        timer = window.setTimeout(tick, 2500);
       } catch {
-        window.clearInterval(timer);
+        // Deleted or no longer visible: stop following it.
       }
-    }, 2500);
-    return () => window.clearInterval(timer);
+    };
+    timer = window.setTimeout(tick, 2500);
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
   }, [trackedId, trackedDone]);
 
   async function submit(event: FormEvent) {

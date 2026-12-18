@@ -57,6 +57,14 @@ class RegisterRequest(BaseModel):
     email: str = Field(max_length=255)
     password: str = Field(min_length=8, max_length=128)
 
+    @field_validator("password")
+    @classmethod
+    def _password_fits_bcrypt(cls, value: str) -> str:
+        # bcrypt reads only the first 72 bytes; a longer password would silently lose its tail.
+        if len(value.encode("utf-8")) > 72:
+            raise ValueError("Mật khẩu tối đa 72 byte (khoảng 72 ký tự không dấu hoặc ít hơn nếu có dấu).")
+        return value
+
     @field_validator("email")
     @classmethod
     def _email(cls, value: str) -> str:

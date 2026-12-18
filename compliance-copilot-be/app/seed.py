@@ -1,4 +1,5 @@
 import logging
+from contextlib import contextmanager
 from datetime import UTC, datetime
 
 from sqlalchemy import inspect, select, text
@@ -14,10 +15,12 @@ from .database import (
     SessionLocal,
     engine,
 )
-from .rag import chunk_text, index_chunks
+from .ingestion import expire_stale_documents, process_document
+from .rag import index_chunks
 from .security import hash_password
 
 logger = logging.getLogger(__name__)
+STARTUP_LOCK_KEY = 4_250_178_301
 
 POLICIES = [
     {
@@ -104,6 +107,7 @@ def _migrate_legacy_columns() -> None:
         "storage_key": "VARCHAR(1000)",
         "status": "VARCHAR(30)",
         "status_message": "TEXT",
+        "updated_at": "TIMESTAMP WITH TIME ZONE" if engine.dialect.name == "postgresql" else "TIMESTAMP",
     }
     existing_document_columns = {column["name"] for column in inspect(engine).get_columns("knowledge_documents")}
     with engine.begin() as connection:
@@ -153,62 +157,68 @@ def _seed_demo_tenants(session) -> None:
     session.commit()
 
 
-def _policy_chunks_to_create(session) -> list[DocumentChunk]:
-    """Copies each seeded policy into a secure knowledge document once. Every chunk keeps its ACL."""
-    chunks: list[DocumentChunk] = []
+def _policy_documents_to_create(session) -> list[str]:
+    """Adds a knowledge document for each seeded policy that has none yet, waiting to be indexed."""
     known = set(session.scalars(select(KnowledgeDocument.id).where(KnowledgeDocument.source_type == "policy")).all())
+    created: list[str] = []
     for policy in session.scalars(select(PolicyDocument)).all():
         document_id = f"knowledge-{policy.id}"
         if document_id in known or policy.id.startswith(f"{policy.organization_id}-"):
-            # Policies created at sign-up are indexed by register_account under their own ids.
+            # Starter policies of self-registered organizations are added by register_account.
             continue
-        session.add(
-            KnowledgeDocument(
-                id=document_id,
-                organization_id=policy.organization_id,
-                title=policy.title,
-                source_type="policy",
-                classification=policy.classification,
-                allowed_departments=policy.allowed_departments,
-                allowed_roles=policy.allowed_roles,
-                created_by="system",
-                created_at=datetime.now(UTC),
-                status="ready",
-                status_message="Chính sách mẫu.",
-            )
+        document = KnowledgeDocument(
+            id=document_id,
+            organization_id=policy.organization_id,
+            title=policy.title,
+            source_type="policy",
+            classification=policy.classification,
+            allowed_departments=policy.allowed_departments,
+            allowed_roles=policy.allowed_roles,
+            created_by="system",
+            created_at=datetime.now(UTC),
         )
-        for position, content in enumerate(chunk_text(policy.content)):
-            chunk = DocumentChunk(
-                id=f"chunk-{policy.id}-{position}",
-                document_id=document_id,
-                organization_id=policy.organization_id,
-                position=position,
-                content=content,
-                page_number=None,
-                allowed_departments=policy.allowed_departments,
-                allowed_roles=policy.allowed_roles,
-                classification=policy.classification,
-            )
-            chunks.append(chunk)
-            session.add(chunk)
+        document.set_status("uploaded", "Chính sách mẫu, đang chờ lập chỉ mục.")
+        session.add(document)
+        created.append(document_id)
     session.commit()
-    return chunks
+    return created
+
+
+@contextmanager
+def _startup_lock():
+    """Several API replicas may start together; only one creates tables and seeds at a time."""
+    if engine.dialect.name != "postgresql":
+        yield
+        return
+    with engine.connect() as connection:
+        connection.execute(text("SELECT pg_advisory_lock(:key)"), {"key": STARTUP_LOCK_KEY})
+        try:
+            yield
+        finally:
+            connection.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": STARTUP_LOCK_KEY})
+            connection.commit()
 
 
 def initialize_database() -> None:
-    Base.metadata.create_all(engine)
-    _migrate_legacy_columns()
-    with SessionLocal() as session:
-        if SEED_DEMO_DATA:
-            _seed_demo_tenants(session)
-        chunks_to_index = _policy_chunks_to_create(session)
-        if REINDEX_ON_STARTUP:
-            # The in-memory vector store starts empty, so rebuild it from the database.
-            chunks_to_index = session.scalars(
+    with _startup_lock():
+        Base.metadata.create_all(engine)
+        _migrate_legacy_columns()
+        with SessionLocal() as session:
+            if SEED_DEMO_DATA:
+                _seed_demo_tenants(session)
+            new_documents = _policy_documents_to_create(session)
+    expire_stale_documents()
+    if REINDEX_ON_STARTUP:
+        # The in-memory vector store starts empty, so rebuild it from the database.
+        with SessionLocal() as session:
+            chunks = session.scalars(
                 select(DocumentChunk)
                 .join(KnowledgeDocument, KnowledgeDocument.id == DocumentChunk.document_id)
                 .where(KnowledgeDocument.status == "ready")
             ).all()
-    if chunks_to_index:
-        logger.info("Indexing %d chunks at startup", len(chunks_to_index))
-        index_chunks(list(chunks_to_index))
+        if chunks:
+            logger.info("Indexing %d chunks at startup", len(chunks))
+            index_chunks(list(chunks))
+    # A policy that fails here is marked failed and can be reindexed from the documents page.
+    for document_id in new_documents:
+        process_document(document_id)

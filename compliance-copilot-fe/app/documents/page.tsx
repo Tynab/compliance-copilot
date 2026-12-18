@@ -2,7 +2,8 @@
 
 import { FileText, FolderOpen, RefreshCw, Search, ShieldCheck, Trash2, UploadCloud } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useState } from "react";
 import { api, describeError } from "../../lib/api";
 import { CLASSIFICATION_LABELS, filterDocuments, formatDate, SOURCE_LABELS, STATUS_LABELS, type DocumentItem } from "../../lib/format";
 import { isAdmin } from "../../lib/session";
@@ -11,25 +12,25 @@ import { Notice, StatusBadge } from "../components/notice";
 import { useDocuments } from "../hooks";
 
 export default function DocumentsPage() {
-  return <AppShell><Documents /></AppShell>;
+  // useSearchParams needs a Suspense boundary when the page is prerendered.
+  return <AppShell><Suspense fallback={null}><Documents /></Suspense></AppShell>;
 }
 
 function Documents() {
   const admin = isAdmin(useSessionUser());
   const { documents, loading, error, reload } = useDocuments();
-  const [query, setQuery] = useState("");
+  // The top bar search sends people here with ?q=…, also while they are already on this page.
+  const urlQuery = useSearchParams().get("q") ?? "";
+  const [query, setQuery] = useState(urlQuery);
+  const [appliedUrlQuery, setAppliedUrlQuery] = useState(urlQuery);
+  if (urlQuery !== appliedUrlQuery) {
+    setAppliedUrlQuery(urlQuery);
+    setQuery(urlQuery);
+  }
   const [classification, setClassification] = useState("");
   const [status, setStatus] = useState("");
   const [message, setMessage] = useState<{ tone: "error" | "success"; text: string } | null>(null);
   const [pending, setPending] = useState("");
-
-  // The top bar search sends people here with ?q=…
-  useEffect(() => {
-    const syncQuery = () => setQuery(new URLSearchParams(window.location.search).get("q") ?? "");
-    syncQuery();
-    window.addEventListener("popstate", syncQuery);
-    return () => window.removeEventListener("popstate", syncQuery);
-  }, []);
 
   const visible = filterDocuments(documents, query, classification, status);
 

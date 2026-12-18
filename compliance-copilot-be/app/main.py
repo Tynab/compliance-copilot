@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .api import router
 from .config import CORS_ORIGINS, IS_PRODUCTION, validate_settings
+from .guard import RequestGuardMiddleware
 from .seed import initialize_database
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -25,6 +26,8 @@ app = FastAPI(
     redoc_url=None,
     openapi_url=None if IS_PRODUCTION else "/openapi.json",
 )
+# Inner to CORS, so its refusals still carry CORS headers the browser can read.
+app.add_middleware(RequestGuardMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
