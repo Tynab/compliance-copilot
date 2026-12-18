@@ -1,11 +1,14 @@
 from datetime import datetime
 from decimal import Decimal
-from sqlalchemy import JSON, DateTime, Numeric, String, Text, create_engine
+
+from sqlalchemy import JSON, DateTime, Numeric, String, Text, create_engine, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
+
 from .config import DATABASE_URL
 
 
-class Base(DeclarativeBase): pass
+class Base(DeclarativeBase):
+    pass
 
 
 class Organization(Base):
@@ -94,5 +97,27 @@ class AuditEvent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
 
 
-engine = create_engine(DATABASE_URL, pool_pre_ping=True, connect_args={"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {})
+def normalize_database_url(url: str) -> str:
+    """Accept the plain postgres:// URLs that hosting providers hand out; the driver is psycopg 3."""
+    for prefix in ("postgres://", "postgresql://"):
+        if url.startswith(prefix):
+            return "postgresql+psycopg://" + url[len(prefix) :]
+    return url
+
+
+DATABASE_URL_NORMALIZED = normalize_database_url(DATABASE_URL)
+engine = create_engine(
+    DATABASE_URL_NORMALIZED,
+    pool_pre_ping=True,
+    connect_args={"check_same_thread": False} if DATABASE_URL_NORMALIZED.startswith("sqlite") else {},
+)
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
+
+
+def database_is_reachable() -> bool:
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+        return True
+    except Exception:
+        return False

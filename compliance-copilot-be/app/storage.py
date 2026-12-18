@@ -4,8 +4,15 @@ from functools import lru_cache
 from io import BytesIO
 
 from .config import (
-    AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN, ENVIRONMENT,
-    LOCAL_STORAGE_DIR, S3_BUCKET, S3_PRESIGNED_EXPIRY_SECONDS, S3_REGION, STORAGE_BACKEND,
+    AWS_ACCESS_KEY_ID,
+    AWS_SECRET_ACCESS_KEY,
+    AWS_SESSION_TOKEN,
+    ENVIRONMENT,
+    LOCAL_STORAGE_DIR,
+    S3_BUCKET,
+    S3_PRESIGNED_EXPIRY_SECONDS,
+    S3_REGION,
+    STORAGE_BACKEND,
 )
 
 
@@ -16,6 +23,7 @@ class S3Storage:
         if bool(AWS_ACCESS_KEY_ID) != bool(AWS_SECRET_ACCESS_KEY) or (AWS_SESSION_TOKEN and not AWS_ACCESS_KEY_ID):
             raise RuntimeError("Cần cấu hình đầy đủ AWS_ACCESS_KEY_ID và AWS_SECRET_ACCESS_KEY.")
         import boto3
+
         credentials = {}
         if AWS_ACCESS_KEY_ID:
             credentials = {"aws_access_key_id": AWS_ACCESS_KEY_ID, "aws_secret_access_key": AWS_SECRET_ACCESS_KEY}
@@ -25,7 +33,9 @@ class S3Storage:
 
     def upload(self, key: str, data: bytes, content_type: str) -> None:
         self.client.upload_fileobj(
-            BytesIO(data), S3_BUCKET, key,
+            BytesIO(data),
+            S3_BUCKET,
+            key,
             ExtraArgs={"ContentType": content_type, "ServerSideEncryption": "aws:kms"},
         )
 
@@ -35,7 +45,11 @@ class S3Storage:
     def download_url(self, key: str, filename: str) -> str:
         return self.client.generate_presigned_url(
             "get_object",
-            Params={"Bucket": S3_BUCKET, "Key": key, "ResponseContentDisposition": f'attachment; filename="{filename}"'},
+            Params={
+                "Bucket": S3_BUCKET,
+                "Key": key,
+                "ResponseContentDisposition": f'attachment; filename="{filename}"',
+            },
             ExpiresIn=S3_PRESIGNED_EXPIRY_SECONDS,
         )
 
@@ -45,6 +59,7 @@ class S3Storage:
 
 class LocalStorage:
     """Local development only; files are private and never served by the web server."""
+
     def _path(self, key: str):
         root = LOCAL_STORAGE_DIR.resolve()
         path = (root / key).resolve()
